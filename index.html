@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EchoCast — Sonar Fishing</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #07131e;
+      color: #e6f6ff;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      gap: 10px;
+    }
+    canvas {
+      background: radial-gradient(circle at 50% 45%, #0e293d 0%, #06121c 85%);
+      border: 2px solid #1d4e6e;
+      border-radius: 12px;
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+      max-width: 96vw;
+    }
+    .hud {
+      display: flex;
+      gap: 20px;
+      font-size: 14px;
+      opacity: 0.9;
+    }
+    .hint {
+      font-size: 13px;
+      color: #8ab8d4;
+    }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div>Score: <strong id="score">0</strong></div>
+    <div>Noise: <strong id="noise">0%</strong></div>
+    <div>Status: <strong id="status">Quiet Waters</strong></div>
+  </div>
+  <canvas id="game" width="760" height="480"></canvas>
+  <div class="hint">Move: WASD / Arrows &nbsp;|&nbsp; Sonar Ping: Space &nbsp;|&nbsp; Reel In: E or Click</div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const scoreEl = document.getElementById("score");
+    const noiseEl = document.getElementById("noise");
+    const statusEl = document.getElementById("status");
+
+    const keys = new Set();
+    window.addEventListener("keydown", (e) => {
+      keys.add(e.key.toLowerCase());
+      if (e.code === "Space") {
+        e.preventDefault();
+        triggerSonar();
+      }
+      if (e.key.toLowerCase() === "e") {
+        tryCatch();
+      }
+    });
+    window.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+    canvas.addEventListener("pointerdown", tryCatch);
+
+    const boat = { x: 380, y: 240, speed: 210, catchRadius: 68 };
+    let score = 0;
+    let noise = 0;
+    let pulses = [];
+    let fishList = [];
+    let shark = null;
+    let popups = [];
+    let lastTime = performance.now();
+
+    const FISH_TYPES = [
+      { name: "Snapper", points: 10, color: "#4be3b5", speed: 65, radius: 11 },
+      { name: "Lantern Ray", points: 25, color: "#ffd166", speed: 95, radius: 15 },
+      { name: "Ghost Marlin", points: 50, color: "#9bf6ff", speed: 135, radius: 13 }
+    ];
+
+    function spawnFish() {
+      const type = FISH_TYPES[Math.floor(Math.random() * FISH_TYPES.length)];
+      const edge = Math.floor(Math.random() * 4);
+      let x, y;
+      if (edge === 0) { x = -20; y = Math.random() * canvas.height; }
+      else if (edge === 1) { x = canvas.width + 20; y = Math.random() * canvas.height; }
+      else if (edge === 2) { x = Math.random() * canvas.width; y = -20; }
+      else { x = Math.random() * canvas.width; y = canvas.height + 20; }
+
+      const angle = Math.atan2(boat.y - y + (Math.random() - 0.5) * 260, boat.x - x + (Math.random() - 0.5) * 260);
+      fishList.push({
+        ...type,
+        x,
+        y,
+        vx: Math.cos(angle) * type.speed,
+        vy: Math.sin(angle) * type.speed,
+        litTimer: 0
+      });
+    }
+
+    for (let i = 0; i < 8; i++) spawnFish();
+
+    function triggerSonar() {
+      pulses.push({ x: boat.x, y: boat.y, r: 10, maxR: 320, alpha: 0.9 });
+      noise = Math.min(100, noise + 18);
+      if (noise >= 100 && !shark) {
+        shark = {
+          x: -40,
+          y: Math.random() * canvas.height,
+          speed: 175,
+          timer: 5.5
+        };
+        statusEl.textContent = "SHARK INBOUND!";
+      }
+    }
+
+    function addPopup(text, x, y, color = "#ffffff") {
+      popups.push({ text, x, y, color, life: 1.0 });
+    }
+
+    function tryCatch() {
+      let caughtIndex = -1;
+      let bestDist = Infinity;
+      fishList.forEach((f, idx) => {
+        const d = Math.hypot(f.x - boat.x, f.y - boat.y);
+        if (d <= boat.catchRadius + f.radius && d < bestDist) {
+          bestDist = d;
+          caughtIndex = idx;
+        }
+      });
+
+      if (caughtIndex !== -1) {
+        const f = fishList[caughtIndex];
+        fishList.splice(caughtIndex, 1);
+        score += f.points;
+        addPopup(`+${f.points} ${f.name}`, f.x, f.y - 10, f.color);
+        spawnFish();
+      } else {
+        addPopup("Miss", boat.x, boat.y - 24, "#8ab8d4");
+      }
+    }
+
+    function update(dt) {
+      let dx = 0, dy = 0;
+      if (keys.has("w") || keys.has("arrowup")) dy -= 1;
+      if (keys.has("s") || keys.has("arrowdown")) dy += 1;
+      if (keys.has("a") || keys.has("arrowleft")) dx -= 1;
+      if (keys.has("d") || keys.has("arrowright")) dx += 1;
+
+      if (dx || dy) {
+        const len = Math.hypot(dx, dy);
+        boat.x = Math.max(24, Math.min(canvas.width - 24, boat.x + (dx / len) * boat.speed * dt));
+        boat.y = Math.max(24, Math.min(canvas.height - 24, boat.y + (dy / len) * boat.speed * dt));
+      }
+
+      noise = Math.max(0, noise - (shark ? 0 : 4.5) * dt);
+      if (!shark) {
+        statusEl.textContent = noise > 60 ? "Water Getting Loud" : "Quiet Waters";
+      }
+
+      pulses.forEach((p) => {
+        p.r += 260 * dt;
+        p.alpha = Math.max(0, 1 - p.r / p.maxR);
+        fishList.forEach((f) => {
+          const d = Math.hypot(f.x - p.x, f.y - p.y);
+          if (Math.abs(d - p.r) < 18) {
+            f.litTimer = 2.4;
+          }
+        });
+      });
+      pulses = pulses.filter((p) => p.r < p.maxR);
+
+      fishList.forEach((f) => {
+        f.x += f.vx * dt;
+        f.y += f.vy * dt;
+        if (f.litTimer > 0) f.litTimer = Math.max(0, f.litTimer - dt);
+
+        if (f.x < -50 || f.x > canvas.width + 50 || f.y < -50 || f.y > canvas.height + 50) {
+          const idx = fishList.indexOf(f);
+          fishList.splice(idx, 1);
+          spawnFish();
+        }
+      });
+
+      if (shark) {
+        shark.timer -= dt;
+        const angle = Math.atan2(boat.y - shark.y, boat.x - shark.x);
+        shark.x += Math.cos(angle) * shark.speed * dt;
+        shark.y += Math.sin(angle) * shark.speed * dt;
+
+        if (Math.hypot(shark.x - boat.x, shark.y - boat.y) < 34) {
+          const lost = Math.min(score, 20);
+          score -= lost;
+          addPopup(lost > 0 ? `Shark stole -${lost}!` : "Shark bump!", boat.x, boat.y - 25, "#ff595e");
+          shark = null;
+          noise = 20;
+        } else if (shark.timer <= 0) {
+          shark = null;
+          noise = 25;
+        }
+      }
+
+      popups.forEach((pop) => {
+        pop.y -= 28 * dt;
+        pop.life -= dt;
+      });
+      popups = popups.filter((pop) => pop.life > 0);
+
+      scoreEl.textContent = score;
+      noiseEl.textContent = `${Math.round(noise)}%`;
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Catch ring around boat
+      ctx.save();
+      ctx.strokeStyle = "rgba(155, 246, 255, 0.28)";
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.arc(boat.x, boat.y, boat.catchRadius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      // Sonar pulses
+      pulses.forEach((p) => {
+        ctx.save();
+        ctx.strokeStyle = `rgba(75, 227, 181, ${p.alpha})`;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      });
+
+      // Lit fish
+      fishList.forEach((f) => {
+        if (f.litTimer <= 0) return;
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, f.litTimer);
+        ctx.fillStyle = f.color;
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Direction tail indicator
+        ctx.strokeStyle = f.color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(f.x, f.y);
+        ctx.lineTo(f.x - f.vx * 0.25, f.y - f.vy * 0.25);
+        ctx.stroke();
+        ctx.restore();
+      });
+
+      // Shark
+      if (shark) {
+        ctx.save();
+        ctx.fillStyle = "#ff595e";
+        ctx.beginPath();
+        ctx.arc(shark.x, shark.y, 18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#fff";
+        ctx.font = "bold 12px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("SHARK", shark.x, shark.y - 22);
+        ctx.restore();
+      }
+
+      // Boat
+      ctx.save();
+      ctx.fillStyle = "#f4a261";
+      ctx.beginPath();
+      ctx.arc(boat.x, boat.y, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+
+      // Popups
+      popups.forEach((pop) => {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, pop.life);
+        ctx.fillStyle = pop.color;
+        ctx.font = "bold 13px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(pop.text, pop.x, pop.y);
+        ctx.restore();
+      });
+    }
+
+    function loop(now) {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      update(dt);
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
